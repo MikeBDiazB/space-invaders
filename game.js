@@ -1,140 +1,188 @@
+const FRAME = 1000 / 60;
+const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ' ': 'shoot' };
+
 class Game {
     constructor() {
-        this.board = document.querySelector("#board");
-        this.player = new Player(this.board);
-        this.enemies = [];
-        this.score = 0;
-        this.spawnEnemies();
-        this.updateScore();
-        this.music = document.getElementById('background-music');
-        this.invaderKilledMusic = document.getElementById("InvaderkilledMusic");
-        document.getElementById('start-button').addEventListener('click', () => this.start());
+        this.board = document.getElementById('board');
+        this.message = document.getElementById('message');
+        this.startButton = document.getElementById('start-button');
+        this.scoreDisplay = document.getElementById('score');
+        this.livesDisplay = document.getElementById('lives');
+        this.sounds = {
+            music: document.getElementById('music'),
+            shoot: document.getElementById('shoot-sound'),
+            hit: document.getElementById('hit-sound'),
+        };
+        this.running = false;
+        this.loop = this.loop.bind(this);
 
-
-        this.tick = 1;
+        this.startButton.addEventListener('click', () => this.start());
+        this.listenToKeyboard();
+        this.listenToTouch();
     }
-
 
     start() {
-        console.log("start")
-        setInterval(() => {
-            this.move();
-            this.render();
-            this.enemyShoot();
+        this.sprites?.forEach((sprite) => sprite.remove());
+        this.player = this.add(new Player());
+        this.enemies = [];
+        this.bullets = [];
+        this.score = 0;
+        this.direction = 1;
+        this.frame = 0;
+        this.elapsed = 0;
+        this.previousTime = undefined;
+        this.spawnEnemies();
+        this.updateDisplay();
 
-
-            this.tick++;
-            if (this.tick === 60) {
-                this.tick = 1;
-            }
-        }, 1000 / 60);
-
-
-        this.enemies.forEach(enemy => enemy.render());
-        this.setupKeyListeners();
-        if (this.music) { this.music.play(); }
+        this.running = true;
+        this.message.hidden = true;
+        this.startButton.disabled = true;
+        this.sounds.music.currentTime = 0;
+        this.play('music');
+        requestAnimationFrame(this.loop);
     }
 
-
-    render() {
-        this.player.render();
-        this.enemies.forEach(enemy => enemy.render()); // Render enemies here
+    end() {
+        this.running = false;
+        this.sounds.music.pause();
+        this.message.textContent = `Game over\nScore: ${this.score}`;
+        this.message.hidden = false;
+        this.startButton.textContent = 'Play again';
+        this.startButton.disabled = false;
     }
 
+    // Moves the game 60 times per second, whatever the refresh rate of the screen.
+    loop(time) {
+        // After a pause (another tab, for example) the game continues where it was.
+        this.elapsed += Math.min(time - (this.previousTime ?? time), 100);
+        this.previousTime = time;
 
-    move() {
+        while (this.running && this.elapsed >= FRAME) {
+            this.update();
+            this.elapsed -= FRAME;
+        }
+
+        this.sprites.forEach((sprite) => sprite.render());
+        if (this.running) requestAnimationFrame(this.loop);
+    }
+
+    update() {
+        this.frame += 1;
         this.player.move();
-        this.enemies.forEach(enemy => enemy.move()); // Move enemies here
+        this.moveEnemies();
+        this.bullets.forEach((bullet) => bullet.move());
 
-
-        if (this.enemies.some(enemy => {
-            return enemy.x < 0 || enemy.x + enemy.width > this.board.offsetWidth;
-        })) {
-            this.enemies.forEach(enemy => enemy.speed *= -1)
+        if (this.player.canShoot()) {
+            this.bullets.push(this.add(this.player.shoot()));
+            this.play('shoot');
         }
+        if (this.frame % 60 === 0) this.enemiesShoot();
+
+        this.checkBullets();
+        if (this.enemies.length === 0) this.spawnEnemies();
     }
 
-
-    setupKeyListeners() {
-        window.addEventListener('keydown', this.handleKeyPress.bind(this));
-        window.addEventListener('keyup', this.handleKeyUp.bind(this));
+    get sprites() {
+        return this.player && [this.player, ...this.enemies, ...this.bullets];
     }
 
-
-    handleKeyPress(event) {
-        event.preventDefault();
-        if (event.key === 'Tab') {
-            this.player.shoot(this); // Player shoots
-        } else if (event.key === 'ArrowLeft') {
-            this.player.movements.left = true;
-        } else if (event.key === 'ArrowRight') {
-            this.player.movements.right = true;
-        }
+    add(sprite) {
+        sprite.render();
+        this.board.append(sprite.element);
+        return sprite;
     }
-
-
-    handleKeyUp(event) {
-        event.preventDefault();
-        if (event.key === 'ArrowLeft') {
-            this.player.movements.left = false;
-        } else if (event.key === 'ArrowRight') {
-            this.player.movements.right = false;
-        }
-    }
-
 
     spawnEnemies() {
-        let y = 20;
-        const speeds = [1, 1, 1]; // Different speeds for enemies
-        for (let j = 0; j < 3; j++) {
-            for (let i = 0; i < 5; i++) {
-                const x = i * 100 + 50; // Set initial position of enemies
-                const speed = speeds[j % speeds.length]; // Cycle through speeds for variety
-                const enemy = new Enemy(x, y, 40, 40, speed); // Pass speed to enemy
-                this.enemies.push(enemy); // Add each enemy to the enemies array
+        for (let row = 0; row < 3; row++) {
+            for (let column = 0; column < 5; column++) {
+                this.enemies.push(this.add(new Enemy(column * 100 + 50, row * 50 + 20)));
             }
-            y += 50;
         }
     }
 
-
-    removeEnemy(enemy) {
-        const index = this.enemies.indexOf(enemy);
-        if (index > -1) {
-            this.enemies.splice(index, 1); // Remove the enemy from the array
-        }
-        enemy.element?.remove(); // Remove the enemy's element from the DOM
-        this.score += 10; // Update the score
-        this.updateScore(); // Update the score display
-        if (this.invaderKilledMusic) { this.invaderKilledMusic.play(); }
-
-
-        // Check if all enemies are destroyed
-        if (this.enemies.length === 0) {
-        this.spawnEnemies(); // Respawn the enemies
-        this.enemies.forEach(enemy => enemy.render()); // Render the new enemies
-        }
+    moveEnemies() {
+        const atTheEdge = this.enemies.some((enemy) => {
+            const next = enemy.x + this.direction;
+            return next < 0 || next + enemy.width > BOARD_WIDTH;
+        });
+        if (atTheEdge) this.direction *= -1;
+        this.enemies.forEach((enemy) => (enemy.x += this.direction));
     }
 
-
-    updateScore() {
-        document.getElementById('score').textContent = `Score: ${this.score}`; // Update score display
+    enemiesShoot() {
+        this.enemies
+            .filter(() => Math.random() < 0.1)
+            .forEach((enemy) => this.bullets.push(this.add(enemy.shoot())));
     }
 
+    checkBullets() {
+        this.bullets = this.bullets.filter((bullet) => {
+            const used = bullet.isOutside() || (bullet.speed < 0 ? this.hitEnemy(bullet) : this.hitPlayer(bullet));
+            if (used) bullet.remove();
+            return !used;
+        });
+    }
 
-    enemyShoot() {
-        if (this.tick % 59 === 0) {
-            this.enemies.forEach(enemy => {
-                const canShoot = Math.random() < 0.1;
-                if (canShoot) {
-                    const bullet = new Bullet(enemy.x + 20, enemy.y + 40, true);  // Enemy bullet
-                    bullet.render();
-                    bullet.move(this);  // Move the enemy bullet
-                }
+    hitEnemy(bullet) {
+        const enemy = this.enemies.find((enemy) => bullet.collidesWith(enemy));
+        if (!enemy) return false;
+
+        enemy.remove();
+        this.enemies = this.enemies.filter((other) => other !== enemy);
+        this.score += 10;
+        this.updateDisplay();
+        this.play('hit');
+        return true;
+    }
+
+    hitPlayer(bullet) {
+        if (!this.running || !bullet.collidesWith(this.player)) return false;
+
+        this.player.lives -= 1;
+        this.updateDisplay();
+        if (this.player.lives === 0) this.end();
+        return true;
+    }
+
+    updateDisplay() {
+        this.scoreDisplay.textContent = `Score: ${this.score}`;
+        this.livesDisplay.textContent = `Lives: ${this.player.lives}`;
+    }
+
+    play(name) {
+        const sound = this.sounds[name];
+        if (name !== 'music') sound.currentTime = 0;
+        sound.play().catch(() => {}); // The game works without sound
+    }
+
+    setAction(action, active) {
+        if (this.player) this.player.actions[action] = active;
+    }
+
+    listenToKeyboard() {
+        const handle = (active) => (event) => {
+            const action = KEYS[event.key];
+            if (!action || !this.running) return;
+            event.preventDefault();
+            this.setAction(action, active);
+        };
+        window.addEventListener('keydown', handle(true));
+        window.addEventListener('keyup', handle(false));
+        window.addEventListener('blur', () => {
+            Object.values(KEYS).forEach((action) => this.setAction(action, false));
+        });
+    }
+
+    listenToTouch() {
+        document.querySelectorAll('[data-action]').forEach((button) => {
+            const { action } = button.dataset;
+            button.addEventListener('pointerdown', () => this.setAction(action, true));
+            ['pointerup', 'pointercancel', 'pointerleave'].forEach((type) => {
+                button.addEventListener(type, () => this.setAction(action, false));
             });
-        }
+            button.addEventListener('contextmenu', (event) => event.preventDefault());
+        });
     }
 }
 
-
-document.addEventListener('DOMContentLoaded', () => new Game());
+new Game();
